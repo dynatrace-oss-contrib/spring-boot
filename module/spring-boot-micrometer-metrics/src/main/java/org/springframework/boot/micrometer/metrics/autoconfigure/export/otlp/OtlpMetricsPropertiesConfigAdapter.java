@@ -18,6 +18,7 @@ package org.springframework.boot.micrometer.metrics.autoconfigure.export.otlp;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -30,6 +31,7 @@ import org.springframework.boot.micrometer.metrics.autoconfigure.export.otlp.Otl
 import org.springframework.boot.micrometer.metrics.autoconfigure.export.properties.StepRegistryPropertiesConfigAdapter;
 import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetryProperties;
 import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetryResourceAttributes;
+import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetryResourceDetector;
 import org.springframework.core.env.Environment;
 import org.springframework.util.CollectionUtils;
 
@@ -49,13 +51,16 @@ class OtlpMetricsPropertiesConfigAdapter extends StepRegistryPropertiesConfigAda
 
 	private final Environment environment;
 
+	private final List<OpenTelemetryResourceDetector> resourceDetectors;
+
 	OtlpMetricsPropertiesConfigAdapter(OtlpMetricsProperties properties,
 			OpenTelemetryProperties openTelemetryProperties, OtlpMetricsConnectionDetails connectionDetails,
-			Environment environment) {
+			Environment environment, List<OpenTelemetryResourceDetector> resourceDetectors) {
 		super(properties);
 		this.connectionDetails = connectionDetails;
 		this.openTelemetryProperties = openTelemetryProperties;
 		this.environment = environment;
+		this.resourceDetectors = resourceDetectors;
 	}
 
 	@Override
@@ -81,7 +86,8 @@ class OtlpMetricsPropertiesConfigAdapter extends StepRegistryPropertiesConfigAda
 	@Override
 	public Map<String, String> resourceAttributes() {
 		Map<String, String> resourceAttributes = new LinkedHashMap<>();
-		new OpenTelemetryResourceAttributes(this.environment, this.openTelemetryProperties.getResourceAttributes())
+		new OpenTelemetryResourceAttributes(this.environment, this.openTelemetryProperties.getResourceAttributes(),
+				this.resourceDetectors, this.openTelemetryProperties.getResourceDetectors())
 			.applyTo(resourceAttributes::put);
 		return Collections.unmodifiableMap(resourceAttributes);
 	}

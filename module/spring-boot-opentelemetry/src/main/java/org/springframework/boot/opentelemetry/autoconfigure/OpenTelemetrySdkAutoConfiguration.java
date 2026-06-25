@@ -76,14 +76,28 @@ public final class OpenTelemetrySdkAutoConfiguration {
 	}
 
 	@Bean
-	@ConditionalOnMissingBean
-	Resource openTelemetryResource(Environment environment, OpenTelemetryProperties properties) {
-		return Resource.getDefault().merge(toResource(environment, properties));
+	HostResourceDetector hostResourceDetector() {
+		return new HostResourceDetector();
 	}
 
-	private Resource toResource(Environment environment, OpenTelemetryProperties properties) {
+	@Bean
+	DynatraceDetector dynatraceResourceDetector() {
+		return new DynatraceDetector();
+	}
+
+	@Bean
+	@ConditionalOnMissingBean
+	Resource openTelemetryResource(Environment environment, OpenTelemetryProperties properties,
+			ObjectProvider<OpenTelemetryResourceDetector> detectors) {
+		return Resource.getDefault().merge(toResource(environment, properties, detectors));
+	}
+
+	private Resource toResource(Environment environment, OpenTelemetryProperties properties,
+			ObjectProvider<OpenTelemetryResourceDetector> detectors) {
 		ResourceBuilder builder = Resource.builder();
-		new OpenTelemetryResourceAttributes(environment, properties.getResourceAttributes()).applyTo(builder::put);
+		new OpenTelemetryResourceAttributes(environment, properties.getResourceAttributes(),
+				detectors.orderedStream().toList(), properties.getResourceDetectors())
+			.applyTo(builder::put);
 		return builder.build();
 	}
 

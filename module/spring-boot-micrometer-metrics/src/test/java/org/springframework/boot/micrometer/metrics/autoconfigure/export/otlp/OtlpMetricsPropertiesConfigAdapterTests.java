@@ -16,6 +16,7 @@
 
 package org.springframework.boot.micrometer.metrics.autoconfigure.export.otlp;
 
+import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -239,7 +240,7 @@ class OtlpMetricsPropertiesConfigAdapterTests {
 
 	private OtlpMetricsPropertiesConfigAdapter createAdapter() {
 		return new OtlpMetricsPropertiesConfigAdapter(this.properties, this.openTelemetryProperties,
-				this.connectionDetails, this.environment);
+				this.connectionDetails, this.environment, Collections.emptyList());
 	}
 
 }

@@ -18,6 +18,7 @@ package org.springframework.boot.micrometer.metrics.autoconfigure.export.otlp;
 
 import java.net.http.HttpClient;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.BiConsumer;
 
 import javax.net.ssl.SSLContext;
 
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.condition.JRE;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.ssl.SslAutoConfiguration;
 import org.springframework.boot.micrometer.metrics.autoconfigure.export.otlp.OtlpMetricsExportAutoConfiguration.PropertiesOtlpMetricsConnectionDetails;
+import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetryResourceDetector;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslOptions;
 import org.springframework.boot.test.context.FilteredClassLoader;
@@ -87,6 +89,51 @@ class OtlpMetricsExportAutoConfigurationTests {
 			.withPropertyValues("management.otlp.metrics.export.enabled=false")
 			.run((context) -> assertThat(context).doesNotHaveBean(OtlpMeterRegistry.class)
 				.doesNotHaveBean(OtlpConfig.class));
+	}
+
+	@Test
+	void enabledResourceDetectorIsAppliedToOtlpConfig() {
+		this.contextRunner.withUserConfiguration(BaseConfiguration.class)
+			.withPropertyValues("management.opentelemetry.resource-detectors=custom")
+			.withBean("customDetector", OpenTelemetryResourceDetector.class, () -> new OpenTelemetryResourceDetector() {
+
+				@Override
+				public String getName() {
+					return "custom";
+				}
+
+				@Override
+				public void detect(BiConsumer<String, String> attributes) {
+					attributes.accept("host.name", "my-host");
+				}
+
+			})
+			.run((context) -> {
+				OtlpConfig config = context.getBean(OtlpConfig.class);
+				assertThat(config.resourceAttributes()).containsEntry("host.name", "my-host");
+			});
+	}
+
+	@Test
+	void detectorNotEnabledIsNotAppliedToOtlpConfig() {
+		this.contextRunner.withUserConfiguration(BaseConfiguration.class)
+			.withBean("customDetector", OpenTelemetryResourceDetector.class, () -> new OpenTelemetryResourceDetector() {
+
+				@Override
+				public String getName() {
+					return "custom";
+				}
+
+				@Override
+				public void detect(BiConsumer<String, String> attributes) {
+					attributes.accept("host.name", "my-host");
+				}
+
+			})
+			.run((context) -> {
+				OtlpConfig config = context.getBean(OtlpConfig.class);
+				assertThat(config.resourceAttributes()).doesNotContainKey("host.name");
+			});
 	}
 
 	@Test

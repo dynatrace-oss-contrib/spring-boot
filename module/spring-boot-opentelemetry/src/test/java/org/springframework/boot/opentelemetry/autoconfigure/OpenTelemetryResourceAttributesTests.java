@@ -16,8 +16,12 @@
 
 package org.springframework.boot.opentelemetry.autoconfigure;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 
@@ -42,6 +46,10 @@ class OpenTelemetryResourceAttributesTests {
 	private final Map<String, String> environmentVariables = new LinkedHashMap<>();
 
 	private final Map<String, String> resourceAttributes = new LinkedHashMap<>();
+
+	private final List<OpenTelemetryResourceDetector> detectors = new ArrayList<>();
+
+	private final List<String> enabledDetectors = new ArrayList<>();
 
 	@Test
 	void otelServiceNameShouldTakePrecedenceOverOtelResourceAttributes() {
@@ -245,9 +253,92 @@ class OpenTelemetryResourceAttributesTests {
 		assertThat(getAttributes()).doesNotContainKey("service.namespace");
 	}
 
+	@Test
+	void shouldApplyAttributesFromEnabledDetector() {
+		registerDetector("host", (attributes) -> attributes.accept("host.name", "my-host"));
+		this.enabledDetectors.add("host");
+		assertThat(getAttributes()).containsEntry("host.name", "my-host");
+	}
+
+	@Test
+	void shouldNotApplyAttributesFromDetectorThatIsNotEnabled() {
+		registerDetector("host", (attributes) -> attributes.accept("host.name", "my-host"));
+		assertThat(getAttributes()).doesNotContainKey("host.name");
+	}
+
+	@Test
+	void unknownEnabledDetectorShouldBeIgnored() {
+		registerDetector("host", (attributes) -> attributes.accept("host.name", "my-host"));
+		this.enabledDetectors.add("missing");
+		assertThat(getAttributes()).doesNotContainKey("host.name")
+			.hasSize(1)
+			.containsEntry("service.name", "unknown_service");
+	}
+
+	@Test
+	void detectorAttributesShouldBeOverriddenByEnvironmentVariables() {
+		registerDetector("test", (attributes) -> attributes.accept("key", "from-detector"));
+		this.enabledDetectors.add("test");
+		this.environmentVariables.put("OTEL_RESOURCE_ATTRIBUTES", "key=from-env");
+		assertThat(getAttributes()).containsEntry("key", "from-env");
+	}
+
+	@Test
+	void detectorAttributesShouldBeOverriddenByUserResourceAttributes() {
+		registerDetector("test", (attributes) -> attributes.accept("key", "from-detector"));
+		this.enabledDetectors.add("test");
+		this.resourceAttributes.put("key", "from-user");
+		assertThat(getAttributes()).containsEntry("key", "from-user");
+	}
+
+	@Test
+	void detectorsShouldBeAppliedInConfiguredOrder() {
+		registerDetector("a", (attributes) -> attributes.accept("key", "from-a"));
+		registerDetector("b", (attributes) -> attributes.accept("key", "from-b"));
+		this.enabledDetectors.add("a");
+		this.enabledDetectors.add("b");
+		assertThat(getAttributes()).containsEntry("key", "from-b");
+	}
+
+	@Test
+	void laterDetectorInConfiguredListShouldTakePrecedenceRegardlessOfBeanOrder() {
+		registerDetector("a", (attributes) -> attributes.accept("key", "from-a"));
+		registerDetector("b", (attributes) -> attributes.accept("key", "from-b"));
+		this.enabledDetectors.add("b");
+		this.enabledDetectors.add("a");
+		assertThat(getAttributes()).containsEntry("key", "from-a");
+	}
+
+	@Test
+	void detectorAttributesWithEmptyNameOrNullValueShouldBeIgnored() {
+		registerDetector("test", (attributes) -> {
+			attributes.accept("", "ignored");
+			attributes.accept("valid", "value");
+		});
+		this.enabledDetectors.add("test");
+		assertThat(getAttributes()).doesNotContainKey("").containsEntry("valid", "value");
+	}
+
+	private void registerDetector(String name, Consumer<BiConsumer<String, String>> detect) {
+		this.detectors.add(new OpenTelemetryResourceDetector() {
+
+			@Override
+			public String getName() {
+				return name;
+			}
+
+			@Override
+			public void detect(BiConsumer<String, String> attributes) {
+				detect.accept(attributes);
+			}
+
+		});
+	}
+
 	private Map<String, String> getAttributes() {
 		Map<String, String> attributes = new LinkedHashMap<>();
-		new OpenTelemetryResourceAttributes(this.environment, this.resourceAttributes, this.environmentVariables::get)
+		new OpenTelemetryResourceAttributes(this.environment, this.resourceAttributes, this.detectors,
+				this.enabledDetectors, this.environmentVariables::get)
 			.applyTo(attributes::put);
 		return attributes;
 	}

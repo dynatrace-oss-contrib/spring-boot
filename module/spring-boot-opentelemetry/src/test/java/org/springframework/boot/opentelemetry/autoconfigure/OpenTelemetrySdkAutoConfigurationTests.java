@@ -16,6 +16,9 @@
 
 package org.springframework.boot.opentelemetry.autoconfigure;
 
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.context.propagation.ContextPropagators;
@@ -144,6 +147,78 @@ class OpenTelemetrySdkAutoConfigurationTests {
 				assertThat(resource.getAttributes().asMap())
 					.contains(entry(AttributeKey.stringKey("region"), "us-west"));
 			});
+	}
+
+	@Test
+	void whenEnabledDetectorBeanMergesDetectedAttributes() {
+		this.contextRunner.withPropertyValues("management.opentelemetry.resource-detectors=custom")
+			.withBean("customDetector", OpenTelemetryResourceDetector.class,
+					() -> namedDetector("custom", (attributes) -> attributes.accept("host.name", "my-host")))
+			.run((context) -> {
+				Resource resource = context.getBean(Resource.class);
+				assertThat(resource.getAttributes().asMap())
+					.contains(entry(AttributeKey.stringKey("host.name"), "my-host"));
+			});
+	}
+
+	@Test
+	void whenDetectorBeanNotEnabledDoesNotMergeDetectedAttributes() {
+		this.contextRunner
+			.withBean("customDetector", OpenTelemetryResourceDetector.class,
+					() -> namedDetector("custom", (attributes) -> attributes.accept("host.name", "my-host")))
+			.run((context) -> {
+				Resource resource = context.getBean(Resource.class);
+				assertThat(resource.getAttributes().asMap()).doesNotContainKey(AttributeKey.stringKey("host.name"));
+			});
+	}
+
+	@Test
+	void detectedAttributesAreOverriddenByResourceAttributesProperty() {
+		this.contextRunner
+			.withPropertyValues("management.opentelemetry.resource-attributes.region=us-west",
+					"management.opentelemetry.resource-detectors=region")
+			.withBean("regionDetector", OpenTelemetryResourceDetector.class,
+					() -> namedDetector("region", (attributes) -> attributes.accept("region", "detected")))
+			.run((context) -> {
+				Resource resource = context.getBean(Resource.class);
+				assertThat(resource.getAttributes().asMap())
+					.contains(entry(AttributeKey.stringKey("region"), "us-west"));
+			});
+	}
+
+	@Test
+	void whenResourceDetectorsEnabledBuiltInHostDetectorContributes() {
+		this.contextRunner.withPropertyValues("management.opentelemetry.resource-detectors=host").run((context) -> {
+			assertThat(context).hasSingleBean(HostResourceDetector.class);
+			Resource resource = context.getBean(Resource.class);
+			assertThat(resource.getAttributes().asMap()).containsKey(AttributeKey.stringKey("host.name"));
+		});
+	}
+
+	@Test
+	void builtInHostDetectorIsRegisteredButNotAppliedWhenNotEnabled() {
+		this.contextRunner.run((context) -> {
+			assertThat(context).hasSingleBean(HostResourceDetector.class);
+			Resource resource = context.getBean(Resource.class);
+			assertThat(resource.getAttributes().asMap()).doesNotContainKey(AttributeKey.stringKey("host.name"));
+		});
+	}
+
+	private static OpenTelemetryResourceDetector namedDetector(String name,
+			Consumer<BiConsumer<String, String>> detect) {
+		return new OpenTelemetryResourceDetector() {
+
+			@Override
+			public String getName() {
+				return name;
+			}
+
+			@Override
+			public void detect(BiConsumer<String, String> attributes) {
+				detect.accept(attributes);
+			}
+
+		};
 	}
 
 	@Test

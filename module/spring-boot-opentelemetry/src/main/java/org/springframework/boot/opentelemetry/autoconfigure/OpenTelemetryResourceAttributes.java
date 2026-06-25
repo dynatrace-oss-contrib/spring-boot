@@ -19,13 +19,17 @@ package org.springframework.boot.opentelemetry.autoconfigure;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.core.env.Environment;
+import org.springframework.core.log.LogMessage;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -34,7 +38,9 @@ import org.springframework.util.StringUtils;
  * {@code OTEL_RESOURCE_ATTRIBUTES} and {@code OTEL_SERVICE_NAME} environment variables
  * and merges it with the resource attributes provided by the user. User-provided resource
  * attributes take precedence. Additionally, {@code spring.application.*} related
- * properties can be applied as defaults.
+ * properties can be applied as defaults. Resource attributes detected by
+ * {@link OpenTelemetryResourceDetector} beans can also be merged in, with the lowest
+ * precedence.
  * <p>
  * <a href= "https://opentelemetry.io/docs/specs/otel/resource/sdk/">OpenTelemetry
  * Resource Specification</a>
@@ -43,6 +49,8 @@ import org.springframework.util.StringUtils;
  * @since 4.0.0
  */
 public class OpenTelemetryResourceAttributes {
+
+	private static final Log logger = LogFactory.getLog(OpenTelemetryResourceAttributes.class);
 
 	/**
 	 * Default value for service name. Used if {@code service.name} is not set and no name
@@ -54,6 +62,10 @@ public class OpenTelemetryResourceAttributes {
 
 	private final Map<String, String> resourceAttributes;
 
+	private final List<OpenTelemetryResourceDetector> detectors;
+
+	private final List<String> enabledDetectors;
+
 	private final Function<String, @Nullable String> systemEnvironment;
 
 	/**
@@ -62,20 +74,38 @@ public class OpenTelemetryResourceAttributes {
 	 * @param resourceAttributes user-provided resource attributes to be used
 	 */
 	public OpenTelemetryResourceAttributes(Environment environment, @Nullable Map<String, String> resourceAttributes) {
-		this(environment, resourceAttributes, null);
+		this(environment, resourceAttributes, null, null, null);
+	}
+
+	/**
+	 * Creates a new instance of {@link OpenTelemetryResourceAttributes}.
+	 * @param environment the environment
+	 * @param resourceAttributes user-provided resource attributes to be used
+	 * @param detectors the available resource detectors
+	 * @param enabledDetectors the names of the detectors to apply, in order
+	 * @since 4.1.0
+	 */
+	public OpenTelemetryResourceAttributes(Environment environment, @Nullable Map<String, String> resourceAttributes,
+			@Nullable List<OpenTelemetryResourceDetector> detectors, @Nullable List<String> enabledDetectors) {
+		this(environment, resourceAttributes, detectors, enabledDetectors, null);
 	}
 
 	/**
 	 * Creates a new {@link OpenTelemetryResourceAttributes} instance.
 	 * @param environment the environment
 	 * @param resourceAttributes user-provided resource attributes to be used
+	 * @param detectors the available resource detectors
+	 * @param enabledDetectors the names of the detectors to apply, in order
 	 * @param systemEnvironment a function to retrieve environment variables by name
 	 */
 	OpenTelemetryResourceAttributes(Environment environment, @Nullable Map<String, String> resourceAttributes,
+			@Nullable List<OpenTelemetryResourceDetector> detectors, @Nullable List<String> enabledDetectors,
 			@Nullable Function<String, @Nullable String> systemEnvironment) {
 		Assert.notNull(environment, "'environment' must not be null");
 		this.environment = environment;
 		this.resourceAttributes = (resourceAttributes != null) ? resourceAttributes : Collections.emptyMap();
+		this.detectors = (detectors != null) ? detectors : Collections.emptyList();
+		this.enabledDetectors = (enabledDetectors != null) ? enabledDetectors : Collections.emptyList();
 		this.systemEnvironment = (systemEnvironment != null) ? systemEnvironment : System::getenv;
 	}
 
@@ -93,7 +123,9 @@ public class OpenTelemetryResourceAttributes {
 	 */
 	public void applyTo(BiConsumer<String, String> consumer) {
 		Assert.notNull(consumer, "'consumer' must not be null");
-		Map<String, String> attributes = getResourceAttributesFromEnv();
+		Map<String, String> attributes = new LinkedHashMap<>();
+		applyDetectors(attributes);
+		attributes.putAll(getResourceAttributesFromEnv());
 		this.resourceAttributes.forEach((name, value) -> {
 			if (StringUtils.hasLength(name) && value != null) {
 				attributes.put(name, value);
@@ -102,6 +134,37 @@ public class OpenTelemetryResourceAttributes {
 		attributes.computeIfAbsent("service.name", (key) -> getApplicationName());
 		attributes.computeIfAbsent("service.namespace", (key) -> getServiceNamespace());
 		attributes.forEach(consumer);
+	}
+
+	private void applyDetectors(Map<String, String> attributes) {
+		if (this.enabledDetectors.isEmpty()) {
+			return;
+		}
+		Map<String, OpenTelemetryResourceDetector> detectorsByName = new LinkedHashMap<>();
+		for (OpenTelemetryResourceDetector detector : this.detectors) {
+			OpenTelemetryResourceDetector previous = detectorsByName.putIfAbsent(detector.getName(), detector);
+			if (previous != null) {
+				logger.warn(LogMessage.format(
+						"Multiple OpenTelemetry resource detectors found with name '%s'; using '%s' and ignoring '%s'",
+						detector.getName(), previous.getClass().getName(), detector.getClass().getName()));
+			}
+		}
+		BiConsumer<String, String> consumer = (name, value) -> {
+			if (StringUtils.hasLength(name) && value != null) {
+				attributes.put(name, value);
+			}
+		};
+		for (String name : this.enabledDetectors) {
+			OpenTelemetryResourceDetector detector = detectorsByName.get(name);
+			if (detector != null) {
+				detector.detect(consumer);
+			}
+			else {
+				logger.warn(LogMessage
+					.format("OpenTelemetry resource detector '%s' was configured but no matching detector was found. "
+							+ "Available detectors: %s", name, detectorsByName.keySet()));
+			}
+		}
 	}
 
 	private String getApplicationName() {

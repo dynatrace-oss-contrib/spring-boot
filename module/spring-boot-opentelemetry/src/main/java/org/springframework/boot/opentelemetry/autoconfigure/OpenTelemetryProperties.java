@@ -16,7 +16,9 @@
 
 package org.springframework.boot.opentelemetry.autoconfigure;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -42,6 +44,13 @@ public class OpenTelemetryProperties {
 	 */
 	private Map<String, String> resourceAttributes = new HashMap<>();
 
+	/**
+	 * Names of the resource detectors to enable, in the order they should be applied. No
+	 * detectors are enabled by default. When multiple detectors provide the same
+	 * attribute, the detector listed last takes precedence.
+	 */
+	private List<String> resourceDetectors = new ArrayList<>();
+
 	public boolean isEnabled() {
 		return this.enabled;
 	}
@@ -56,6 +65,14 @@ public class OpenTelemetryProperties {
 
 	public void setResourceAttributes(Map<String, String> resourceAttributes) {
 		this.resourceAttributes = resourceAttributes;
+	}
+
+	public List<String> getResourceDetectors() {
+		return this.resourceDetectors;
+	}
+
+	public void setResourceDetectors(List<String> resourceDetectors) {
+		this.resourceDetectors = resourceDetectors;
 	}
 
 }
